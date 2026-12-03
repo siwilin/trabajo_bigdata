@@ -1,0 +1,477 @@
+---
+title: "Spotify Listening Analytics"
+subtitle: "A reproducible portfolio study of listening behaviour, taste and data quality"
+author: "Carlos Eduardo Albornoz Manzano"
+date: 2026-11-20
+format:
+  html:
+    theme: cosmo
+    page-layout: full
+    toc: true
+    toc-depth: 2
+    toc-location: left
+    code-fold: true
+    code-tools: false
+    smooth-scroll: true
+    css: assets/my_styles.css
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+## Executive summary
+
+This project transforms a personal Spotify streaming export into a documented,
+privacy-aware analytics product. The workflow combines R, Quarto and Power BI:
+R cleans and aggregates the raw event log, Quarto explains the analysis, and
+Power BI is planned as the interactive presentation layer.
+
+The analysis separates event frequency from recorded listening duration.
+Both are descriptive measures for one account, not official Spotify stream counts.
+
+```{r}
+#| label: setup
+#| include: false
+source("R/99_run_pipeline.R")
+invisible(Sys.setlocale("LC_TIME", "C"))
+
+suppressPackageStartupMessages({
+  library(dplyr)
+  library(ggplot2)
+  library(gt)
+  library(readr)
+  library(scales)
+  library(tidyr)
+  library(lubridate)
+})
+
+listening <- read_csv("data/processed/listening_history.csv", show_col_types = FALSE) |>
+  mutate(
+    date = as.Date(date),
+    month = as.Date(month),
+    week = as.Date(week),
+    weekday_number = wday(date, week_start = 1),
+    weekday_en = factor(weekday_number, levels = 1:7,
+      labels = c("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"))
+  )
+
+summary_data <- read_csv("data/processed/summary.csv", show_col_types = FALSE)
+artists <- read_csv("data/processed/artist_summary.csv", show_col_types = FALSE)
+tracks <- read_csv("data/processed/track_summary.csv", show_col_types = FALSE)
+daily <- read_csv("data/processed/daily_summary.csv", show_col_types = FALSE)
+weekly <- read_csv("data/processed/weekly_summary.csv", show_col_types = FALSE)
+
+period_start <- as.Date(summary_data$period_start[[1]])
+period_end <- as.Date(summary_data$period_end[[1]])
+total_plays <- summary_data$plays[[1]]
+total_hours <- summary_data$hours_played[[1]]
+unique_artists <- summary_data$unique_artists[[1]]
+unique_tracks <- summary_data$unique_tracks[[1]]
+unique_albums <- summary_data$unique_albums[[1]]
+top_artist <- artists$artist[[1]]
+top_track <- tracks$track[[1]]
+top_week <- weekly |> slice_max(minutes_played, n = 1, with_ties = FALSE)
+top_day <- daily |> slice_max(minutes_played, n = 1, with_ties = FALSE)
+
+monthly <- listening |>
+  group_by(month) |>
+  summarise(plays = n(), minutes_played = sum(minutes_played), unique_artists = n_distinct(artist), .groups = "drop")
+
+weekday <- listening |>
+  count(weekday_en, name = "plays") |>
+  arrange(weekday_en)
+
+heatmap_data <- listening |>
+  count(weekday_en, hour, name = "plays") |>
+  complete(weekday_en, hour = 0:23, fill = list(plays = 0))
+
+top10_artist_share <- sum(head(artists$plays, 10)) / total_plays
+top10_track_share <- sum(head(tracks$plays, 10)) / total_plays
+short_event_share <- mean(listening$minutes_played < 0.5)
+known_share <- function(x) if (all(is.na(x))) NA_real_ else mean(x, na.rm = TRUE)
+offline_share <- known_share(listening$offline)
+skipped_share <- known_share(listening$skipped)
+show_share <- function(x) if (is.na(x)) "not available" else percent(x, accuracy = 0.1)
+mean_play_minutes <- mean(listening$minutes_played)
+median_play_minutes <- median(listening$minutes_played)
+quality <- read_csv("data/processed/quality_audit.csv", show_col_types = FALSE)
+provenance <- jsonlite::fromJSON("data/processed/provenance.json")
+duration_bands <- listening |>
+  mutate(band = cut(ms_played, breaks = c(0, 30000, 60000, 180000, Inf),
+                    right = FALSE, labels = c("Under 30 sec", "30–59 sec", "1–3 min", "3+ min"))) |>
+  count(band, name = "events") |> mutate(share = events / total_plays)
+thresholds <- tibble(seconds = c(0, 30, 60)) |>
+  rowwise() |>
+  mutate(events = sum(listening$ms_played > 0 & listening$ms_played >= seconds * 1000),
+         hours = sum(listening$ms_played[listening$ms_played >= seconds * 1000]) / 3600000,
+         retained_share = events / total_plays) |> ungroup()
+```
+
+Observed coverage: **`r format(period_start, "%d %b %Y")` to
+`r format(period_end, "%d %b %Y")`**, with **`r comma(total_plays)` events**,
+**`r number(total_hours, accuracy = 0.1)` hours**, **`r comma(unique_artists)`
+artists** and **`r comma(unique_tracks)` track identities**.
+
+```{r}
+#| echo: false
+#| results: asis
+cat(sprintf(
+  '\n```{=html}\n<div class="kpi-grid">
+    <div class="kpi-card"><span class="kpi-label">Valid events</span><strong>%s</strong><span class="kpi-context">rows retained after cleaning</span></div>
+    <div class="kpi-card"><span class="kpi-label">Listening time</span><strong>%s h</strong><span class="kpi-context">from %s to %s</span></div>
+    <div class="kpi-card"><span class="kpi-label">Artists</span><strong>%s</strong><span class="kpi-context">unique artist names</span></div>
+    <div class="kpi-card"><span class="kpi-label">Tracks</span><strong>%s</strong><span class="kpi-context">URI-first track identities</span></div>
+  </div>\n```\n',
+  comma(total_plays), number(total_hours, accuracy = 0.1), format(period_start, "%d %b %Y"),
+  format(period_end, "%d %b %Y"), comma(unique_artists), comma(unique_tracks)
+))
+```
+
+The most played artist is **`r top_artist`**, while the most played track is
+**`r top_track`**. The busiest week accumulated
+**`r number(top_week$minutes_played[[1]] / 60, accuracy = 0.1)` hours** and the
+busiest day was **`r format(as.Date(top_day$date[[1]]), "%d %b %Y")`**.
+
+## 1. How is the dataset collected?
+
+The local JSON has Spotify's extended streaming-history schema. Account holders
+can request their data through Spotify's account privacy controls. The exact
+request and download dates for this file were not recorded. This is one account,
+not a population sample or a measure of global popularity.
+
+Spotify documents UTC event end timestamps, playback durations and metadata in
+[Understanding your data](https://support.spotify.com/us/article/understanding-your-data/).
+This analysis retains music rows with track and artist metadata; it is not a
+complete account of podcasts or other media.
+
+The raw export may contain sensitive operational fields such as IP addresses,
+device information or account-level metadata. The cleaning step deliberately
+keeps only the fields required for analysis: timestamp, date, track, artist,
+album, Spotify track URI, milliseconds played, skipped status and offline
+status. Personal network identifiers are excluded from the processed files.
+
+The end timestamp is parsed as UTC and converted to `Europe/Madrid` before deriving
+calendar fields. This matters because a UTC event near midnight can belong to a
+different local date, weekday or hour. The processed model contains daily,
+weekly, hourly, artist and track aggregates so the same definitions can feed
+both this report and Power BI. Whole event durations are assigned to their end
+date/hour, without splitting playback across midnight or hour boundaries.
+This chosen timezone does not establish the listener's physical location.
+Removing network identifiers does not anonymize listening preferences: all
+row-level CSVs and Power BI files remain local; selected aggregates are public.
+
+## 2. What exactly counts as a play?
+
+This report uses a transparent operational definition: **one valid play equals
+one source JSON row with a valid timestamp, non-empty track and artist, a
+finite numeric playback duration greater than zero, and an end timestamp in the selected
+year**. The metric is therefore an event count, not a claim that Spotify's
+public-facing counters use exactly the same rule.
+
+Several consequences follow from this definition:
+
+- A row with `ms_played = 0` is excluded because it contains no recorded listening time.
+- Rows with missing track or artist metadata are excluded from artist and track analysis.
+- The same track can count many times because each playback event is a separate row.
+- A short event is still valid if it has positive duration; it may reflect a skip, preview, accidental start or an interrupted session.
+- `skipped` and `offline` are retained as descriptive fields. They do not automatically remove a row from the event count.
+
+Spotify for Artists counts a song stream after at least 30 seconds, according to
+[its stream-count documentation](https://support.spotify.com/us/artists/article/how-your-streams-are-counted/).
+The threshold comparison below is a sensitivity analysis, not a reconstruction
+of official Wrapped or royalty metrics.
+
+This distinction is central to interpreting the dashboard. “Plays” measures
+retained playback events; “minutes played” measures the duration
+reported by Spotify. Neither metric can prove that the listener heard the
+entire track or that a play was intentional.
+
+## 3. What information does the processed model contain?
+
+The row-level table contains a local end timestamp with UTC offset, date, year, month,
+week, hour, weekday, track, artist, album, track URI, milliseconds played,
+minutes played, skipped and offline flags. The URI is used as the stable track
+identifier when available, which prevents two artists with the same song title
+from being merged accidentally. A shared `track_key` uses that URI or a
+length-prefixed artist/title fallback for local tracks. Display metadata is taken
+from the first observed event for each key. Artist names are not stable artist IDs.
+
+The aggregate tables answer different questions:
+
+| Table | Grain | Main use |
+|---|---|---|
+| `listening_history.csv` | One playback event | Auditability and flexible exploration |
+| `artist_summary.csv` | One artist | Frequency, listening time and active days |
+| `track_summary.csv` | One track key | Track rankings and repeat behaviour |
+| `daily_summary.csv` | One local calendar day | Daily intensity and catalog breadth |
+| `weekly_summary.csv` | One Monday-based week | Period comparisons and peak weeks |
+| `hourly_summary.csv` | One local hour | Listening schedule |
+| `artist_daily.csv` | Artist and day | Artist trends over time |
+| `track_daily.csv` | Track and day | Track trends over time |
+
+## 4. How does listening evolve through the year?
+
+Monthly totals describe variation within the observed period. Minutes are shown as
+the primary measure because they capture recorded duration; the table also keeps
+event count and artist breadth visible so high activity is not confused with
+high diversity. The final observed month ends on
+**`r format(period_end, "%d %b %Y")`**; its lower total is not evidence of a
+full-month decline. Months differ in length, and one partial year cannot establish
+seasonality. Dates without events may reflect inactivity or missing coverage.
+
+```{r}
+#| label: monthly-trend
+#| fig-cap: "Monthly listening time across the selected period"
+#| fig-width: 11
+#| fig-height: 5.5
+monthly |> ggplot(aes(month, minutes_played)) +
+  geom_area(fill = "#1DB954", alpha = 0.18) +
+  geom_line(color = "#16883d", linewidth = 1.1) +
+  geom_point(color = "#16883d", size = 2) +
+  scale_x_date(date_breaks = "1 month", date_labels = "%b") +
+  scale_y_continuous(labels = comma, expand = expansion(mult = c(0, 0.08))) +
+  labs(x = NULL, y = "Minutes played", subtitle = "The line measures listening time rather than event count") +
+  theme_minimal(base_size = 12) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1), panel.grid.minor = element_blank())
+```
+
+```{r}
+#| label: monthly-table
+#| echo: false
+monthly |>
+  mutate(month = format(month, "%B %Y")) |>
+  arrange(desc(minutes_played)) |>
+  slice_head(n = 6) |>
+  gt() |>
+  cols_label(month = "Month", plays = "Events", minutes_played = "Minutes", unique_artists = "Artists") |>
+  fmt_number(columns = c(plays, minutes_played, unique_artists), decimals = 0) |>
+  tab_header(title = "Most active months", subtitle = "Ranked by total listening time") |>
+  tab_options(table.font.size = px(14), heading.align = "left")
+```
+
+## 5. Which artists define the profile?
+
+Artist rankings show both repetition and exposure. The top ten artists account
+for **`r percent(top10_artist_share, accuracy = 0.1)`** of all valid events.
+That concentration indicates how much of the observed year is explained by a
+small core of recurring artists. Active days add a second signal: an artist
+heard across many dates may represent a stable habit, even if another artist
+has more total minutes from fewer long sessions.
+
+```{r}
+#| label: artist-ranking
+#| fig-cap: "Top 10 artists by recorded playback events"
+#| fig-width: 10
+#| fig-height: 6
+artists |>
+  slice_max(plays, n = 10, with_ties = FALSE) |>
+  mutate(artist = reorder(artist, plays)) |>
+  ggplot(aes(plays, artist)) +
+  geom_col(fill = "#1DB954", width = 0.68) +
+  geom_text(aes(label = comma(plays)), hjust = -0.1, size = 3.7) +
+  scale_x_continuous(labels = comma, expand = expansion(mult = c(0, 0.12))) +
+  labs(x = "Recorded events", y = NULL) +
+  coord_cartesian(clip = "off") +
+  theme_minimal(base_size = 12) +
+  theme(panel.grid.major.y = element_blank(), panel.grid.minor = element_blank())
+```
+
+```{r}
+#| label: artist-table
+#| echo: false
+artists |>
+  slice_head(n = 10) |>
+  mutate(minutes_played = round(minutes_played, 1)) |>
+  gt() |>
+  cols_label(artist = "Artist", plays = "Events", minutes_played = "Minutes", active_days = "Active days") |>
+  fmt_number(columns = c(plays, minutes_played, active_days), decimals = 0) |>
+  tab_header(title = "Top 10 artists", subtitle = "Frequency, exposure and consistency") |>
+  tab_options(table.font.size = px(14), heading.align = "left")
+```
+
+## 6. Which tracks are repeated most often?
+
+The top ten tracks represent **`r percent(top10_track_share, accuracy = 0.1)`**
+of all events. This describes repetition within the export; it does not identify
+comfort, exploration or intent. URI-first grouping keeps title collisions separate and makes the
+ranking more reliable than grouping by display name alone.
+
+```{r}
+#| label: track-ranking
+#| fig-cap: "Top 10 tracks by recorded playback events"
+#| fig-width: 11
+#| fig-height: 6.5
+tracks |>
+  slice_max(plays, n = 10, with_ties = FALSE) |>
+  mutate(label = paste(track, artist, sep = " — "), label = reorder(label, plays)) |>
+  ggplot(aes(plays, label)) +
+  geom_col(fill = "#1DB954", width = 0.68) +
+  geom_text(aes(label = comma(plays)), hjust = -0.1, size = 3.5) +
+  scale_x_continuous(labels = comma, expand = expansion(mult = c(0, 0.12))) +
+  labs(x = "Recorded events", y = NULL) +
+  coord_cartesian(clip = "off") +
+  theme_minimal(base_size = 12) +
+  theme(panel.grid.major.y = element_blank(), panel.grid.minor = element_blank())
+```
+
+```{r}
+#| label: track-table
+#| echo: false
+tracks |>
+  slice_head(n = 10) |>
+  transmute(Track = track, Artist = artist, Events = plays, Minutes = round(minutes_played, 1), `Active days` = active_days) |>
+  gt() |>
+  fmt_number(columns = c(Events, Minutes, `Active days`), decimals = 0) |>
+  tab_header(title = "Top 10 tracks", subtitle = "Ranked by event frequency") |>
+  tab_options(table.font.size = px(14), heading.align = "left")
+```
+
+## 7. When does listening happen?
+
+The weekday-hour heatmap shows the distribution of event end times. It should be
+read as a routine profile rather than a causal explanation: the export records
+when playback happened, but not whether the listener was working, commuting,
+studying or using another device.
+
+```{r}
+#| label: listening-habits
+#| fig-cap: "Event end times by local weekday and hour; zero cells mean no retained events"
+#| fig-width: 11
+#| fig-height: 5.5
+ggplot(heatmap_data, aes(hour, weekday_en, fill = plays)) +
+  geom_tile(color = "white", linewidth = 0.25) +
+  scale_fill_gradient(low = "#E8F7EE", high = "#16883d", labels = comma) +
+  scale_x_continuous(breaks = seq(0, 23, 2)) +
+  labs(x = "Local event end hour (Europe/Madrid)", y = NULL, fill = "Events") +
+  theme_minimal(base_size = 12) +
+  theme(panel.grid = element_blank(), legend.position = "right")
+```
+
+```{r}
+#| label: weekday-chart
+#| fig-cap: "Recorded events by weekday"
+#| fig-width: 8
+#| fig-height: 4.5
+ggplot(weekday, aes(weekday_en, plays)) +
+  geom_col(fill = "#16883d", width = 0.7) +
+  geom_text(aes(label = comma(plays)), vjust = -0.35, size = 3.5) +
+  scale_y_continuous(labels = comma, expand = expansion(mult = c(0, 0.12))) +
+  labs(x = NULL, y = "Recorded events") +
+  theme_minimal(base_size = 12) +
+  theme(panel.grid.major.x = element_blank(), panel.grid.minor = element_blank())
+```
+
+## 8. How intense are the peak periods?
+
+Weekly tables make the analysis useful for portfolio questions about cadence
+and intensity. The peak day and week are descriptive extremes; they should not
+be treated as a typical day. Comparing them with the median is more informative
+than reporting the maximum alone. The median among days with retained events is
+**`r number(median(daily$minutes_played), accuracy = 0.1)` minutes**; the maximum is
+**`r number(max(daily$minutes_played), accuracy = 0.1)` minutes**.
+Weeks at the observed boundaries may be incomplete.
+
+```{r}
+#| label: weekly-ranking
+#| echo: false
+weekly |>
+  mutate(week = format(as.Date(week), "%d %b %Y"), hours = minutes_played / 60) |>
+  slice_max(minutes_played, n = 10, with_ties = FALSE) |>
+  transmute(Week = week, Events = plays, Hours = hours, Artists = unique_artists, Tracks = unique_tracks) |>
+  gt() |>
+  fmt_number(columns = c(Events, Artists, Tracks), decimals = 0) |>
+  fmt_number(columns = Hours, decimals = 1) |>
+  tab_header(title = "Highest-intensity weeks", subtitle = "Ranked by total listening hours") |>
+  tab_options(table.font.size = px(14), heading.align = "left")
+```
+
+## 9. Data quality, limitations and interpretation
+
+The average valid event lasts **`r number(mean_play_minutes, accuracy = 0.01)` minutes**,
+while the median lasts **`r number(median_play_minutes, accuracy = 0.01)` minutes**.
+Short events under 30 seconds represent **`r percent(short_event_share, accuracy = 0.1)`**
+of the cleaned rows. This gap between average and median is a reminder that
+listening history is event-based and can contain interruptions or skips.
+
+Among events with a known flag, the true share is **`r show_share(skipped_share)`**
+for `skipped` and **`r show_share(offline_share)`** for `offline`.
+Unknown flags: **`r sum(is.na(listening$skipped))` skipped** and
+**`r sum(is.na(listening$offline))` offline**. These
+flags are descriptive rather than automatic exclusion rules. A skipped event
+may still contain meaningful partial listening time, and an offline event is
+still part of the account history. Any product decision should state whether
+it uses all valid events or only longer events. Track durations and completion
+evidence are not available in this model, so completion rates are not estimated.
+
+```{r}
+#| label: duration-distribution
+#| fig-cap: "Event duration bands, including brief and interrupted listening"
+ggplot(duration_bands, aes(band, share)) +
+  geom_col(fill = "#16883d", width = 0.65) +
+  geom_text(aes(label = percent(share, accuracy = 0.1)), vjust = -0.5) +
+  scale_y_continuous(labels = percent, expand = expansion(mult = c(0, 0.15))) +
+  labs(x = NULL, y = "Share of retained events") + theme_minimal(base_size = 12)
+```
+
+```{r}
+#| echo: false
+thresholds |> gt() |>
+  cols_label(seconds = "Minimum seconds (0 = positive only)", events = "Events",
+             hours = "Hours", retained_share = "Event retention") |>
+  fmt_number(columns = events, decimals = 0) |>
+  fmt_number(columns = hours, decimals = 1) |>
+  fmt_percent(columns = retained_share, decimals = 1) |>
+  tab_header(title = "How the counting rule changes the result")
+```
+
+Cleaning uses the first matching exclusion rule in the order shown by the
+pipeline (invalid timestamp, outside year, missing metadata, invalid duration).
+Counts below are mutually exclusive. Exact duplicate source rows:
+**`r provenance$exact_duplicate_rows`**; retained as source events because no
+event ID proves which repeated rows are erroneous.
+
+```{r}
+#| echo: false
+quality |> gt() |> cols_label(exclusion = "Cleaning outcome", rows = "Source rows") |>
+  fmt_number(columns = rows, decimals = 0) |> tab_header(title = "Source-to-analysis audit")
+```
+
+The main limitations are incomplete time coverage, possible missing metadata,
+ambiguous intent behind very short events, repeated playback from background
+devices, and the fact that one account is not a representative sample. The
+results are strongest for describing this account during the observed period.
+They are weaker for causal claims, wellbeing conclusions, cross-user
+comparisons or predictions outside the covered dates.
+
+## 10. Conclusions and portfolio takeaways
+
+1. **Concentration is measurable.** The ten leading artists account for
+   **`r percent(top10_artist_share, accuracy = 0.1)`** of events and the ten leading
+   tracks for **`r percent(top10_track_share, accuracy = 0.1)`**. These are descriptive
+   shares, not proof of unusually narrow or broad taste without a benchmark.
+2. **Frequency and time tell different stories.** Event count rewards repeated
+   short plays, whereas minutes reward long listening sessions. A robust
+   dashboard should expose both measures side by side.
+3. **Routine is visible in time.** The weekday-hour heatmap translates a raw
+   event log into a readable behavioural pattern while preserving the caveat
+   that timing alone does not explain context.
+4. **Data definitions drive conclusions.** Removing zero-duration records,
+   handling local time correctly and grouping tracks by URI materially improve
+   the reliability of rankings. Reproducibility is part of the analysis.
+5. **The model is ready for decision-oriented reporting.** The processed CSVs
+   provide a clean bridge to Power BI, where filters for year, artist, track,
+   weekday and listening mode can turn these findings into an interactive
+   portfolio dashboard.
+
+## Reproducibility and Power BI handoff
+
+The report is generated from the same pipeline that produces the Power BI-ready
+tables. Run `source("R/99_run_pipeline.R")` to rebuild the data and use
+`quarto render portfolio.qmd --to html` to regenerate the report. Package
+versions are captured in `renv.lock`; the dashboard model, DAX measures and
+recommended page layout are documented in the
+[Power BI guide](https://github.com/siwilin/trabajo_bigdata/blob/main/powerbi/README.md).
+The Overview page was demonstrated in Power BI Desktop during development.
+The current PBIX and the remaining pages have not been independently validated
+in this repository review; no published Power BI service report is claimed.

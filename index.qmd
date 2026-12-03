@@ -1,13 +1,35 @@
-Holaaa, Soy Carlos Eduardo Albornoz Manzano, estudiante del Grado de Economía en la Universidad de Valencia.
+---
+title: "Spotify Listening Analytics"
+subtitle: "From a personal event export to a reproducible analytics portfolio"
+toc: false
+---
 
-Este es el trabajo final de la asignatura "Programación y manejo de datos en la era del Big Data".
+I am Carlos Eduardo Albornoz Manzano. This project demonstrates how I use
+**R, Quarto and Power BI** to clean an event log, define meaningful metrics,
+validate totals and communicate patterns with appropriate limitations.
 
-Esta es la web de la asignatura: [clic para ver](https://perezp44.github.io/intro-ds-23-24-web/){target="_blank"}. 
+[Explore the analysis](portfolio.qmd){.btn .btn-success}
+[View the code](https://github.com/siwilin/trabajo_bigdata){.btn .btn-outline-dark}
 
-Aquí hay trabajos de mis compañeros: [clic para ver](https://perezp44.github.io/intro-ds-23-24-web/05-trabajos-estudiantes.html){target="_blank"}.
+## What this project demonstrates
 
-Mi trabajo se titula "Spotify Wrapped 2024 en R". En el trabajo utilizo mis datos históricos de Spotify para crear un dataframe, a partir del cual poder obtener diferentes conceptos como mi top de artistas, top de canciones, total de minutos escuchados, etc.
+- **Data engineering:** explicit schema, local-time boundaries, missing-value
+  handling, an audit trail and reproducible dependencies with renv.
+- **Analysis:** frequency versus duration, artist/track concentration, event
+  timing and sensitivity to the definition of a play.
+- **Quality:** synthetic regression tests and reconciliation of every aggregate
+  with the underlying event table.
+- **Dashboarding:** a Power BI Overview demonstrated in Desktop, with a documented
+  model and measures. Further pages and a published interactive report remain
+  work in progress.
 
-El trabajo puede verse [AQUÍ](my_trabajo_bigdata.html).
+## Scope and reproducibility
 
-El código usado en el trabajo está en el archivo index.R, en la carpeta de github. Si quieres utilizar el código con tu historial, [pídeselo a Spotify a través de este enlace](https://www.spotify.com/es/account/privacy/) y asegúrate de tener todos los datos del año copiados dentro de un archivo que llames data.json (los .json se pueden editar en el bloc de notas).
+The public report shows selected aggregates from one account. It is not a
+population study or a reproduction of official Spotify Wrapped. Raw exports,
+event-level CSVs and Power BI files remain local.
+
+See the [repository README](https://github.com/siwilin/trabajo_bigdata#readme)
+for setup and verification, and the
+[Power BI guide](https://github.com/siwilin/trabajo_bigdata/blob/main/powerbi/README.md)
+for the model, measures and import conventions.

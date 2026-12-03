@@ -1,0 +1,44 @@
+﻿{
+    "template":  "data-project-agent-template",
+    "version":  "1.0.0",
+    "migration":  "Reviewed manual adaptation to existing R/Quarto repository",
+    "base_commit":  "8e788473331cda6c9771f36b507056fef744ef6c",
+    "files":  [
+                  {
+                      "sha256":  "750B040148310EFA8B9214E814F6AFD276D31A73EE3995AB6D049C3F300DD3ED",
+                      "path":  ".codex/config.toml"
+                  },
+                  {
+                      "sha256":  "D5CF90E46ACC711DBD1AF9393C12200182961501CE1D411D1B179D707F303913",
+                      "path":  ".codex/agents/coordinator.toml"
+                  },
+                  {
+                      "sha256":  "7882E43037C9CE90F530190070F8E299CE713F43EB6244D5679AAB79E988741F",
+                      "path":  ".codex/agents/prompt-reviewer.toml"
+                  },
+                  {
+                      "sha256":  "E3BB05700E12E3DC60E8B5A65D0D2B00E661AD4339DA2DD9467BD0241E7AE22F",
+                      "path":  ".codex/agents/source-ingestion.toml"
+                  },
+                  {
+                      "sha256":  "6188609A83B278F39158995B69773A46E7AEDE6CD2E81683F38F680AFD32DD0D",
+                      "path":  ".codex/agents/data-modeling-metrics.toml"
+                  },
+                  {
+                      "sha256":  "7920320D477CFE8F82E8D2AC74FCDC283D8BB2A95ACC989BDE63D8BF4D4AD52A",
+                      "path":  ".codex/agents/quality-reproducibility.toml"
+                  },
+                  {
+                      "sha256":  "953DFD1755A63DCE2419A182A4A07A2BE8F6F1840DC2042F7AD2E2737156CF14",
+                      "path":  ".codex/agents/statistical-reviewer.toml"
+                  },
+                  {
+                      "sha256":  "01B433CEACC2B63EACD24499C729B5E52F39C2D8A1CBF9398870D3511C3FA8BC",
+                      "path":  ".codex/agents/delivery-review.toml"
+                  },
+                  {
+                      "sha256":  "F6D4E37E0806F16ACBE0B72E4246748678F9F483494AF65F63D1AABB6F81AAED",
+                      "path":  "scripts/check_agents.py"
+                  }
+              ]
+}

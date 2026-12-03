@@ -1,0 +1,14 @@
+* text=auto
+*.R text eol=lf
+*.qmd text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+*.css text eol=lf
+*.toml text eol=lf
+*.py text eol=lf
+# Generated vendor/output files retain upstream whitespace.
+docs/** -whitespace
+renv/activate.R -whitespace
+# Preserve untouched historical sources byte-for-byte.
+index.R -text
+my_trabajo_bigdata.qmd -text
